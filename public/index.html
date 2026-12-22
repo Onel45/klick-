@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Klick</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="app.css">
+
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="/" id="brand" aria-label="Klick home">
+      <svg viewBox="0 0 28 28" aria-hidden="true"><rect x="2" y="5" width="24" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M17 3 11 25" stroke="var(--accent)" stroke-width="3" stroke-linecap="round"/></svg>
+      Klick
+    </a>
+    <div class="steps">Paste &middot; Clip &middot; Caption &middot; Post</div>
+  </header>
+
+  <main class="stack" id="home">
+    <section class="card hero" id="source" aria-label="Video source">
+      <h1>Turn one long video into clips ready to post</h1>
+      <p class="lede">Paste a link or upload a video. Klick listens to it, picks the strongest moments, reframes them for phones and burns in animated captions.</p>
+      <div id="pick">
+        <div class="tabs" role="tablist">
+          <button class="tab" role="tab" id="tab-ln" aria-selected="true" aria-controls="p-ln" type="button">Link</button>
+          <button class="tab" role="tab" id="tab-up" aria-selected="false" aria-controls="p-up" type="button">Upload</button>
+        </div>
+        <div id="p-ln" role="tabpanel" aria-labelledby="tab-ln">
+          <form class="linkrow" id="linkform">
+            <input type="url" id="linkin" placeholder="Paste a YouTube, TikTok, Instagram or video link" aria-label="Video link" autocomplete="off">
+          </form>
+          <p class="hint">Works with YouTube, TikTok, Instagram, Facebook, X, Vimeo and direct .mp4 links. Klick downloads the video on the server, so only clip videos you own or have permission to use.</p>
+        </div>
+        <div id="p-up" role="tabpanel" aria-labelledby="tab-up" hidden>
+          <label class="drop" id="drop" for="file">
+            <strong id="dropT">Drop a video here</strong>
+            <span id="dropS">or choose a file. MP4, WebM and MOV work best.</span>
+            <input type="file" id="file" accept="video/*">
+          </label>
+        </div>
+        <div class="goRow">
+          <button class="btn big" type="button" id="getClips">Get clips</button>
+          <button class="btn ghost" type="button" id="openEditor">Open in editor</button>
+          <button class="btn ghost" id="linkcancel" type="button" hidden>Cancel</button>
+        </div>
+      </div>
+      <form class="linkrow" id="loginform" hidden style="margin-top:12px">
+        <input type="password" id="logincode" placeholder="Access code" aria-label="Access code" autocomplete="current-password">
+        <button class="btn" type="submit">Unlock</button>
+      </form>
+      <p class="msg" id="msg" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="card" aria-label="Clip settings">
+      <div class="h-row"><h2>Clip settings</h2><span class="sub-h">Used when you press Get clips</span></div>
+      <div class="style-grid four">
+        <div class="fld"><label for="hLen">Clip length</label><select id="hLen"><option value="20-90">Auto (up to 90 s)</option><option value="10-30">Under 30 s</option><option value="30-60">30 to 60 s</option><option value="60-90">60 to 90 s</option><option value="90-180">90 s to 3 min</option></select></div>
+        <div class="fld"><label for="hCount">Number of clips</label><select id="hCount"><option>3</option><option selected>5</option><option>8</option><option>10</option></select></div>
+        <div class="fld"><label for="hLang">Spoken language</label><select id="hLang"><option value="auto">Auto detect</option><option value="en">English</option><option value="fr">French</option><option value="sw">Swahili</option><option value="es">Spanish</option><option value="pt">Portuguese</option><option value="de">German</option><option value="ar">Arabic</option><option value="hi">Hindi</option></select></div>
+        <div class="fld"><label for="hRes">Video quality</label><select id="hRes"><option value="720">720p</option><option value="1080">1080p</option><option value="480">480p (fastest)</option></select></div>
+      </div>
+      <div class="sect"><div class="lab">Shape</div>
+        <div class="seg" role="radiogroup" aria-label="Video shape" id="hRatio">
+          <button type="button" role="radio" data-ratio="9:16" aria-checked="true"><i class="rb" style="--w:9;--h:16"></i>9:16</button>
+          <button type="button" role="radio" data-ratio="1:1" aria-checked="false"><i class="rb" style="--w:1;--h:1"></i>1:1</button>
+          <button type="button" role="radio" data-ratio="4:5" aria-checked="false"><i class="rb" style="--w:4;--h:5"></i>4:5</button>
+          <button type="button" role="radio" data-ratio="original" aria-checked="false"><i class="rb" style="--w:16;--h:9"></i>Original</button>
+        </div>
+        <div class="style-grid" style="grid-template-columns:minmax(0,260px)"><div class="fld" id="hFitFld"><label for="hFit">Fit</label><select id="hFit"><option value="follow">Follow the speaker (face tracking)</option><option value="blur">Blurred background</option><option value="crop">Fill and crop (centred)</option><option value="fit">Black bars</option></select></div></div>
+      </div>
+      <div class="sect"><div class="lab">Caption template</div>
+        <div class="seg five" role="radiogroup" aria-label="Caption template" id="hPreset">
+          <button type="button" role="radio" data-preset="karaoke" aria-checked="true">Karaoke</button>
+          <button type="button" role="radio" data-preset="pop" aria-checked="false">Pop</button>
+          <button type="button" role="radio" data-preset="word" aria-checked="false">One word</button>
+          <button type="button" role="radio" data-preset="outline" aria-checked="false">Outline</button>
+          <button type="button" role="radio" data-preset="classic" aria-checked="false">Classic</button>
+        </div>
+        <p class="hint" id="hPresetHint"></p>
+      </div>
+      <div class="sect"><div class="lab">Guide the AI <span class="opt">optional</span></div>
+        <div class="style-grid" style="grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr)">
+          <div class="fld"><label for="hTopic">Find clips about</label><input type="text" id="hTopic" maxlength="200" placeholder="for example: pricing mistakes, the story about the first customer" autocomplete="off"></div>
+          <div class="fld"><label for="hFrom">Start looking at</label><input type="text" id="hFrom" placeholder="0:00" inputmode="decimal" autocomplete="off"></div>
+          <div class="fld"><label for="hTo">Stop looking at</label><input type="text" id="hTo" placeholder="end" inputmode="decimal" autocomplete="off"></div>
+        </div>
+      </div>
+      <div class="checks">
+        <label class="chk"><input type="checkbox" id="hHook" checked> Show the clip title as a hook in the first seconds</label>
+        <label class="chk"><input type="checkbox" id="hSil"> Remove silences</label>
+        <label class="chk"><input type="checkbox" id="hEnh"> Even out the volume</label>
+      </div>
+    </section>
+  </main>
+
+  <main class="stack" id="project" hidden aria-label="Your clips">
+    <section class="card">
+      <div class="h-row">
+        <div class="ptitle"><h2 id="pTitle">Making your clips</h2><p class="sub-h" id="pSub"></p></div>
+        <div class="pact">
+          <a class="btn" id="pZip" href="#" hidden>Download all (.zip)</a>
+          <button class="btn ghost" id="pCancel" type="button" hidden>Cancel</button>
+          <button class="btn ghost" id="pNew" type="button">New video</button>
+        </div>
+      </div>
+      <ol class="stepper" id="stepper" aria-label="Progress">
+        <li data-step="download"><i></i>Download</li>
+        <li data-step="transcribe"><i></i>Transcribe</li>
+        <li data-step="find"><i></i>Find moments</li>
+        <li data-step="render"><i></i>Make clips</li>
+      </ol>
+      <progress id="pBar" max="1" value="0"></progress>
+      <p class="msg" id="pMsg" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="card" id="restyle" hidden aria-label="Apply to all clips">
+      <div class="h-row"><h2>Apply to all clips</h2><span class="sub-h">Change the look and render every clip again</span></div>
+      <div class="seg five" role="radiogroup" aria-label="Caption template" id="rPreset">
+        <button type="button" role="radio" data-preset="karaoke" aria-checked="false">Karaoke</button>
+        <button type="button" role="radio" data-preset="pop" aria-checked="false">Pop</button>
+        <button type="button" role="radio" data-preset="word" aria-checked="false">One word</button>
+        <button type="button" role="radio" data-preset="outline" aria-checked="false">Outline</button>
+        <button type="button" role="radio" data-preset="classic" aria-checked="false">Classic</button>
+      </div>
+      <div class="exrow" style="margin-top:12px">
+        <div class="fld inl"><label for="rRatio">Shape</label><select id="rRatio"><option value="9:16">9:16</option><option value="1:1">1:1</option><option value="4:5">4:5</option><option value="original">Original</option></select></div>
+        <div class="fld inl"><label for="rFit">Fit</label><select id="rFit"><option value="follow">Follow the speaker (face tracking)</option><option value="blur">Blurred background</option><option value="crop">Fill and crop</option><option value="fit">Black bars</option></select></div>
+        <button class="btn" id="rApply" type="button">Apply to all</button>
+      </div>
+    </section>
+
+    <ul class="gallery" id="gallery"></ul>
+  </main>
+
+  <div class="stack" id="editView" hidden>
+  <section class="card editbar" aria-label="Editing">
+    <div class="loaded" id="loaded">
+      <div><div class="name" id="lname"></div><div class="meta" id="lmeta"></div></div>
+      <div class="pact">
+        <button class="btn ghost sm" id="change" type="button">Back</button>
+        <button class="btn sm" id="updateClip" type="button" hidden>Update this clip</button>
+      </div>
+    </div>
+  </section>
+
+  <div class="workspace" id="editor">
+    <div class="col">
+      <section class="card" aria-label="Player and timeline">
+        <div class="stage">
+          <div class="player" id="player">
+            <canvas id="bgc" hidden></canvas>
+            <video id="vid" playsinline preload="auto"></video>
+            <div class="hookp" id="hookp" hidden></div>
+            <div class="sub pos-bottom" id="sub" hidden><span id="subt"></span></div>
+          </div>
+        </div>
+        <div class="transport">
+          <button class="btn" id="play" type="button">Play clip</button>
+          <div class="tc"><span id="tcNow">0:00.00</span> <b>/ <span id="tcDur">0:00.00</span></b></div>
+          <div class="spacer"></div>
+          <button class="btn sec sm" id="addNow" type="button">Add subtitle here</button>
+        </div>
+        <div class="tl-wrap">
+          <div class="ruler" id="ruler"></div>
+          <div class="tl" id="tl">
+            <canvas id="wave"></canvas>
+            <div class="cutlayer" id="cutlayer"></div>
+            <div class="dim" id="dimL" style="left:0"></div>
+            <div class="dim" id="dimR" style="right:0"></div>
+            <div class="range" id="range"></div>
+            <div class="track" id="track"></div>
+            <div class="handle" id="hIn" role="slider" tabindex="0" aria-label="Clip start"></div>
+            <div class="handle" id="hOut" role="slider" tabindex="0" aria-label="Clip end"></div>
+            <div class="head" id="head"></div>
+          </div>
+        </div>
+        <div class="clipbar">
+          <div class="tfield"><label for="inT">In</label><input class="tin" id="inT" inputmode="decimal" spellcheck="false"><button class="mini" id="setIn" type="button">Playhead</button></div>
+          <div class="tfield"><label for="outT">Out</label><input class="tin" id="outT" inputmode="decimal" spellcheck="false"><button class="mini" id="setOut" type="button">Playhead</button></div>
+          <div class="tc"><b>Clip length</b> <span id="clipLen">0:00.00</span></div>
+        </div>
+        <p class="keys"><kbd>Space</kbd> play &nbsp; <kbd>I</kbd> set in &nbsp; <kbd>O</kbd> set out &nbsp; <kbd>C</kbd> add subtitle</p>
+      </section>
+
+      <section class="card" aria-label="Format">
+        <div class="h-row"><h2>Format</h2><span class="sub-h" id="fmtName">Original shape</span></div>
+        <div class="seg" role="radiogroup" aria-label="Video shape" id="ratioSeg">
+          <button type="button" role="radio" data-ratio="original" aria-checked="true"><i class="rb" style="--w:16;--h:9"></i>Original</button>
+          <button type="button" role="radio" data-ratio="9:16" aria-checked="false"><i class="rb" style="--w:9;--h:16"></i>9:16</button>
+          <button type="button" role="radio" data-ratio="1:1" aria-checked="false"><i class="rb" style="--w:1;--h:1"></i>1:1</button>
+          <button type="button" role="radio" data-ratio="4:5" aria-checked="false"><i class="rb" style="--w:4;--h:5"></i>4:5</button>
+        </div>
+        <div class="style-grid" id="fitRow" hidden>
+          <div class="fld"><label for="fitMode">Fit</label><select id="fitMode"><option value="follow">Follow the speaker (face tracking)</option><option value="crop">Fill and crop</option><option value="blur">Blurred background</option><option value="fit">Black bars</option></select></div>
+          <div class="fld" id="focusFld"><label for="focus">Focus</label><input type="range" id="focus" min="0" max="100" value="50"></div>
+        </div>
+        <p class="hint" id="fmtHint">9:16 suits Shorts, Reels and TikTok. 1:1 and 4:5 suit feed posts.</p>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="card" aria-label="Captions, transcript and AI clips">
+        <div class="tabs" role="tablist">
+          <button class="tab" role="tab" id="tab-cap" aria-selected="true" aria-controls="pn-cap" type="button">Captions</button>
+          <button class="tab" role="tab" id="tab-tr" aria-selected="false" aria-controls="pn-tr" type="button">Transcript</button>
+          <button class="tab" role="tab" id="tab-ai" aria-selected="false" aria-controls="pn-ai" type="button">AI clips</button>
+        </div>
+
+        <div id="pn-cap" role="tabpanel" aria-labelledby="tab-cap">
+          <div class="auto">
+            <button class="btn" id="genCap" type="button">Auto captions</button>
+            <div class="fld inl"><label for="lang">Language</label>
+              <select id="lang"><option value="auto">Auto detect</option><option value="en">English</option><option value="fr">French</option><option value="sw">Swahili</option><option value="es">Spanish</option><option value="pt">Portuguese</option><option value="de">German</option><option value="ar">Arabic</option><option value="hi">Hindi</option></select></div>
+            <div class="fld inl"><label for="perCue">Words per line</label>
+              <select id="perCue"><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option><option>8</option></select></div>
+          </div>
+          <p class="hint">Listens to the video and writes timed captions for the current clip. This replaces your subtitles.</p>
+          <div class="subs-head">
+            <div><h2>Subtitles</h2><p class="sub-h" id="subCount">No lines yet</p></div>
+            <button class="btn sm" id="addCue" type="button">Add subtitle</button>
+          </div>
+          <div class="tools">
+            <label class="btn ghost sm" for="subfile" style="cursor:pointer">Import SRT or VTT</label>
+            <input type="file" id="subfile" accept=".srt,.vtt,.txt,text/vtt" class="vh">
+            <button class="btn ghost sm" id="copySrt" type="button">Copy SRT</button>
+            <button class="btn ghost sm" id="copyVtt" type="button">Copy VTT</button>
+            <button class="btn ghost sm" id="saveSrt" type="button">Save .srt</button>
+          </div>
+          <textarea id="fb" readonly hidden aria-label="Subtitle text to copy"></textarea>
+          <ul class="cues" id="cueList"></ul>
+        </div>
+
+        <div id="pn-tr" role="tabpanel" aria-labelledby="tab-tr" hidden>
+          <div id="trEmpty">
+            <p class="hint" style="margin-top:0">Transcribe the video to edit it like text, to auto-caption it, and to find the best clips.</p>
+            <button class="btn" id="trGo" type="button">Transcribe video</button>
+          </div>
+          <div id="trBody" hidden>
+            <div class="tools" style="margin-top:0">
+              <button class="btn sm" id="trCut" type="button">Cut selected</button>
+              <button class="btn ghost sm" id="trRestore" type="button">Restore selected</button>
+              <button class="btn ghost sm" id="trRestoreAll" type="button">Restore all</button>
+            </div>
+            <label class="chk"><input type="checkbox" id="trFollow" checked> Follow playback</label>
+            <p class="hint">Select words and press Cut to remove them from the clip, or double-click a word. Click a word to jump to it. Faded words are outside the clip.</p>
+            <div class="transcript" id="transcript" tabindex="0" aria-label="Transcript"></div>
+          </div>
+        </div>
+
+        <div id="pn-ai" role="tabpanel" aria-labelledby="tab-ai" hidden>
+          <div class="auto">
+            <button class="btn" id="aiGo" type="button">Find best clips</button>
+            <div class="fld inl"><label for="aiLen">Length</label>
+              <select id="aiLen"><option value="15-30">15 to 30 s</option><option value="30-60" selected>30 to 60 s</option><option value="60-120">1 to 2 min</option></select></div>
+            <div class="fld inl"><label for="aiCount">Clips</label>
+              <select id="aiCount"><option>3</option><option selected>5</option><option>8</option></select></div>
+          </div>
+          <p class="hint" id="aiHint">Finds the passages most likely to hold attention: a strong opening, fast delivery, emotion and lively audio. Each clip starts and ends on a full sentence.</p>
+          <ol class="sugs" id="sugs"></ol>
+          <div class="tools" id="allRow" hidden><button class="btn" id="exportAll" type="button">Export all clips</button></div>
+        </div>
+      </section>
+
+      <section class="card" aria-label="Caption style">
+        <h2>Caption style</h2>
+        <div class="seg five" role="radiogroup" aria-label="Caption style" id="presetSeg">
+          <button type="button" role="radio" data-preset="classic" aria-checked="false">Classic</button>
+          <button type="button" role="radio" data-preset="outline" aria-checked="false">Outline</button>
+          <button type="button" role="radio" data-preset="karaoke" aria-checked="true">Karaoke</button>
+          <button type="button" role="radio" data-preset="pop" aria-checked="false">Pop</button>
+          <button type="button" role="radio" data-preset="word" aria-checked="false">One word</button>
+        </div>
+        <div class="style-grid">
+          <div class="fld"><label for="stSize">Size</label><input type="range" id="stSize" min="2.5" max="10" step="0.1" value="5.4"></div>
+          <div class="fld"><label for="stPos">Position</label><select id="stPos"><option value="bottom">Bottom</option><option value="mid">Middle</option><option value="top">Top</option></select></div>
+          <div class="fld"><label for="stCol">Text colour</label><input type="color" id="stCol" value="#ffffff"></div>
+          <div class="fld" id="hlFld"><label for="stHl">Highlight colour</label><input type="color" id="stHl" value="#ffe500"></div>
+        </div>
+        <label class="chk"><input type="checkbox" id="stCaps"> All caps</label>
+      </section>
+
+      <section class="card" aria-label="Extras">
+        <h2>Extras</h2>
+        <div class="style-grid one">
+          <div class="fld"><label for="hookText">Hook title (first seconds)</label><input type="text" id="hookText" maxlength="120" placeholder="Never do this when editing videos" autocomplete="off"></div>
+        </div>
+        <label class="chk"><input type="checkbox" id="aiHook" checked> Use the AI clip title as the hook when exporting all clips</label>
+        <label class="chk"><input type="checkbox" id="exSil"> Remove silences</label>
+        <div class="fld inl indent" id="silRow" hidden><label for="silLvl">Cut pauses longer than</label>
+          <select id="silLvl"><option value="gentle">0.7 s</option><option value="normal" selected>0.45 s</option><option value="tight">0.3 s</option></select></div>
+        <label class="chk"><input type="checkbox" id="exEnh"> Even out the volume</label>
+      </section>
+    </div>
+  </div>
+
+  <section class="card export" id="exportCard" aria-label="Export" hidden>
+    <div><h2>Export</h2><p class="sub-h">The server cuts the clip, reframes it and burns the captions into the picture. You get an MP4.</p></div>
+    <div class="exrow">
+      <div class="fld inl"><label for="exRes">Size</label><select id="exRes"><option value="0">Best</option><option value="1080">1080</option><option value="720">720</option><option value="480">480</option></select></div>
+      <button class="btn" id="exportBtn" type="button">Export clip</button>
+      <button class="btn ghost" id="cancelBtn" type="button" hidden>Cancel</button>
+    </div>
+    <ul class="results" id="results"></ul>
+  </section>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden>
+  <div class="tt"><span id="toastTxt"></span><button class="icon" id="toastX" type="button" aria-label="Dismiss"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div>
+  <progress id="toastBar" max="1" value="0" hidden></progress>
+</div>
+
+<script src="app.js"></script>
+<script src="project.js"></script>
+</html>

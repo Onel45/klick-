@@ -1,0 +1,19 @@
+{
+  "name": "klick",
+  "version": "0.3.0",
+  "description": "Clip any video from a link or upload, caption it, reframe it, and export.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/run.js",
+    "update-ytdlp": "pip install -U --break-system-packages yt-dlp || yt-dlp -U"
+  },
+  "dependencies": {
+    "archiver": "^8.0.0",
+    "express": "^4.21.2"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  }
+}
