@@ -9,7 +9,7 @@
     "update-ytdlp": "pip install -U --break-system-packages yt-dlp || yt-dlp -U"
   },
   "dependencies": {
-    "archiver": "^8.0.0",
+    "archiver": "^7.0.1",
     "express": "^4.21.2"
   },
   "private": true,

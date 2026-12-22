@@ -361,3 +361,80 @@ test('follow mode follows a face, switches speaker, and falls back cleanly', { t
   assert.ok(center(b) > edge(b) + 5 || center(b) > 100, 'and still near the centre at the end');
   void meanSide;
 });
+
+/* ------------------------------------------------------------ b-roll */
+const broll = require('../lib/broll');
+test('b-roll planning: sentences, keywords and a sane heuristic plan', () => {
+  const cues = [['Most people save money the wrong way.', 0.2, 3], ['They keep cash in a drawer at home.', 3.2, 6], ['Then inflation quietly eats it.', 6.3, 9], ['Put it to work instead, in a market fund.', 12, 15.5], ['Thanks for watching.', 17, 18.5]].map(([t, s, e]) => ({ t, s, e }));
+  assert.equal(broll.sentences(cues).length, 5);
+  assert.deepEqual(broll.keywords('They keep cash in a drawer at home.'), ['cash', 'drawer']);
+  const slots = broll.heuristicPlan(cues, 19);
+  assert.ok(slots.length >= 1 && slots.length <= 2, JSON.stringify(slots));
+  for (const s of slots) { assert.ok(s.s >= 1.8 && s.e <= 18 && s.e - s.s >= 2.5 && s.query); }
+  for (let i = 1; i < slots.length; i++) assert.ok(slots[i].s >= slots[i - 1].e + 4);
+  assert.deepEqual(broll.validate([{ s: 0, e: 3, query: 'a' }, { s: 4, e: 5, query: 'too short' }, { s: 6, e: 9, query: 'ok!! now' }], 20, 3), [{ s: 1.5, e: 3, query: 'a' }, { s: 6, e: 9, query: 'ok now' }]);
+});
+test('b-roll: Claude plan, Pexels search and cutaways in the rendered clip', { timeout: 300000 }, async (t) => {
+  const stock = path.join(TMP, 'stock-red.mp4');
+  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=640x360:r=25', '-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', stock]);
+  const asked = [];
+  const fake = await startServer((req, rsp) => {
+    if (req.url.startsWith('/videos/search')) {
+      asked.push(decodeURIComponent(req.url.split('query=')[1].split('&')[0])); assert.equal(req.headers.authorization, 'test-key');
+      const port = fake.address().port;
+      rsp.setHeader('content-type', 'application/json');
+      return rsp.end(JSON.stringify({ videos: [{ id: 900 + asked.length, duration: 8, url: 'https://www.pexels.com/video/x/', user: { name: 'Pat Photographer' }, video_files: [{ file_type: 'video/mp4', width: 640, height: 360, link: `http://127.0.0.1:${port}/f.mp4` }] }] }));
+    }
+    if (req.url === '/f.mp4') { rsp.setHeader('content-type', 'video/mp4'); return fs.createReadStream(stock).pipe(rsp); }
+    rsp.statusCode = 404; rsp.end();
+  });
+  t.after(() => fake.close());
+  process.env.PEXELS_API_KEY = 'test-key'; process.env.PEXELS_BASE_URL = `http://127.0.0.1:${fake.address().port}`;
+  t.after(() => { delete process.env.PEXELS_API_KEY; delete process.env.PEXELS_BASE_URL; });
+  assert.ok(broll.enabled());
+  // the Claude planner is used when a key is set and its answer is validated
+  const llm = await broll.llmPlan([{ t: 'A long sentence about gardens and flowers here.', s: 0.2, e: 9 }], 12, { apiKey: 'k', fetchImpl: async () => ({ ok: true, json: async () => ({ content: [{ type: 'text', text: '{"broll":[{"start":4,"end":7,"query":"flower garden"},{"start":0,"end":1,"query":"bad"}]}' }] }) }) });
+  assert.deepEqual(llm, [{ s: 4, e: 7, query: 'flower garden' }]);
+
+  const { app } = require('../server');
+  const srv = await new Promise((res) => { const s = app.listen(0, '127.0.0.1', () => res(s)); });
+  t.after(() => srv.close());
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const j = async (p, o) => { const r = await fetch(base + p, o); return { status: r.status, ...(await r.json().catch(() => ({}))) }; };
+  assert.equal((await j('/api/capabilities')).broll, true);
+  const vid = path.join(TMP, 'broll-src.mp4');
+  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=1280x720:r=25', '-f', 'lavfi', '-i', 'sine=frequency=300', '-t', '14', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', vid]);
+  const id = (await j('/api/upload?name=b.mp4', { method: 'PUT', body: fs.readFileSync(vid) })).id;
+  const cues = [{ s: 0.3, e: 3, t: 'People often keep cash in a drawer.' }, { s: 3.2, e: 6.5, t: 'Inflation quietly eats that money.' }, { s: 7, e: 12, t: 'Put your savings into a market fund instead.' }];
+  const r = await j('/api/clip', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, start: 0, end: 13, cues, style: {}, format: { ratio: '9:16', mode: 'crop' }, extras: { broll: true }, height: 480 }) });
+  assert.equal(r.status, 200);
+  let c; for (let i = 0; i < 600; i++) { c = await j('/api/clips/' + r.id); if (c.state !== 'working') break; await new Promise((x) => setTimeout(x, 200)); }
+  assert.equal(c.state, 'ready', c.error);
+  assert.ok(asked.length >= 1, 'stock search ran: ' + asked);
+  const f = path.join(TMP, 'broll-out.mp4'); fs.writeFileSync(f, Buffer.from(await (await fetch(`${base}/out/${r.id}`)).arrayBuffer()));
+  const rgb = (sec) => execFileSync('ffmpeg', ['-v', 'error', '-ss', String(sec), '-i', f, '-frames:v', '1', '-vf', 'scale=2:2', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']).slice(0, 3);
+  assert.ok(rgb(0.8)[2] > 150 && rgb(0.8)[0] < 80, 'blue speaker footage before the first cutaway: ' + [...rgb(0.8)]);
+  const slotMid = (() => { const p = broll.heuristicPlan(cues, 13)[0]; return (p.s + p.e) / 2; })();
+  const mid = rgb(slotMid); assert.ok(mid[0] > 150 && mid[2] < 80, 'red stock footage during the cutaway: ' + [...mid]);
+  const job = await j('/api/clips/' + r.id); void job;
+});
+
+/* ------------------------------------------------------------ formats the browser cannot play */
+test('an mkv upload is accepted at once, clips work, and the editor copy is made on demand', { timeout: 300000 }, async (t) => {
+  const { app } = require('../server');
+  const srv = await new Promise((res) => { const s = app.listen(0, '127.0.0.1', () => res(s)); });
+  t.after(() => srv.close());
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const j = async (p, o) => { const r = await fetch(base + p, o); return { status: r.status, ...(await r.json().catch(() => ({}))) }; };
+  const mkv = path.join(TMP, 'odd.mkv');
+  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=300', '-t', '6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', mkv]);
+  const t0 = Date.now();
+  const up = await j('/api/upload?name=odd.mkv', { method: 'PUT', body: fs.readFileSync(mkv) });
+  assert.equal(up.status, 200, JSON.stringify(up)); assert.ok(Date.now() - t0 < 5000);
+  const c = await j('/api/clip', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: up.id, start: 0, end: 4, cues: [], style: {}, format: { ratio: 'original' }, extras: {}, height: 360 }) });
+  assert.equal(c.status, 200);
+  assert.equal((await j('/api/playable', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: up.id }) })).status, 200);
+  let p; for (let i = 0; i < 300; i++) { p = await j('/api/playable/' + up.id); if (p.state !== 'working') break; await new Promise((x) => setTimeout(x, 200)); }
+  assert.equal(p.state, 'ready', JSON.stringify(p));
+  const m = await fetch(`${base}/media/${up.id}`); assert.equal(m.status, 200); assert.match(m.headers.get('content-type') || '', /mp4/);
+});

@@ -5,6 +5,8 @@
  *  - serves the downloaded source to the browser for preview (with Range support)
  *  - cuts the clip and burns subtitles in with ffmpeg
  */
+// load .env next to this file (existing environment variables win), so plain `npm start` works too
+try { process.loadEnvFile(require('path').join(__dirname, '.env')); } catch (e) { if (e.code !== 'ENOENT' && typeof process.loadEnvFile === 'function') console.error('Could not read .env:', e.message); }
 const express = require('express');
 const { spawn, execFile } = require('child_process');
 const crypto = require('crypto');
@@ -22,6 +24,7 @@ const { transcribe, capabilities } = require('./lib/stt');
 const { findClips } = require('./lib/clips');
 const { genCues, relCues } = require('./lib/captions');
 const tracker = require('./lib/track');
+const broll = require('./lib/broll');
 const archiver = require('archiver');
 
 const PORT = +process.env.PORT || 3000;
@@ -133,20 +136,25 @@ function startSource(url) {
   })();
   return job;
 }
-/** make sure the browser can play it: h264/vp8/vp9/av1 in mp4/webm. Anything else is converted once. */
+/** read the file once. Making clips works on any format ffmpeg reads; a browser-playable copy is only made if the editor needs one. */
 async function finishSource(job, file) {
-  let meta = await probe(file);
-  const ok = ['h264', 'vp8', 'vp9', 'av1'].includes(meta.vcodec) && /mp4|webm|matroska|mov/.test(meta.container);
-  if (!ok || path.extname(file).toLowerCase() === '.mkv' || path.extname(file).toLowerCase() === '.avi') {
-    const out = path.join(job.dir, 'playable.mp4');
-    await run(FFMPEG, ['-y', '-i', file, '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', out], (line) => {
-      const m = line.match(/out_time_us=(\d+)/); if (m && meta.duration) job.pct = Math.min(0.99, +m[1] / 1e6 / meta.duration);
-    }, ['-progress', 'pipe:1', '-nostats']);
-    fs.rmSync(file, { force: true });
-    file = out; meta = await probe(file);
-  }
+  const meta = await probe(file);
+  if (!meta.vcodec) throw new UserError('That file has no video in it.');
   if (!(meta.duration > 0)) throw new UserError('Could not read the length of that video.');
-  Object.assign(job, { file, width: meta.width, height: meta.height, fps: meta.fps, duration: meta.duration, hasAudio: meta.hasAudio, state: 'ready', pct: 1, touched: Date.now() });
+  const ext = path.extname(file).toLowerCase();
+  const playable = ['h264', 'vp8', 'vp9', 'av1'].includes(meta.vcodec) && /mp4|webm|matroska|mov/.test(meta.container) && ext !== '.mkv' && ext !== '.avi';
+  Object.assign(job, { file, playable, width: meta.width, height: meta.height, fps: meta.fps, duration: meta.duration, hasAudio: meta.hasAudio, state: 'ready', pct: 1, touched: Date.now() });
+}
+/** a copy the browser can play (editor only). Started on demand and shared by everyone who asks. */
+function ensurePlayable(job) {
+  if (job.playable || job.proxyFile) return Promise.resolve();
+  if (!job.proxyP) {
+    const out = path.join(job.dir, 'playable.mp4'); job.proxyPct = 0;
+    job.proxyP = run(FFMPEG, ['-y', '-i', job.file, '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', out], (line) => {
+      const m = line.match(/out_time_us=(\d+)/); if (m && job.duration) job.proxyPct = Math.min(0.99, +m[1] / 1e6 / job.duration);
+    }, ['-progress', 'pipe:1', '-nostats']).then(() => { job.proxyFile = out; job.proxyPct = 1; }, (e) => { job.proxyErr = 'This video could not be converted for the editor.'; console.error('[proxy]', String(e.stderr || e.message).slice(-300)); });
+  }
+  return job.proxyP;
 }
 /** run ffmpeg-like command, calling onLine for every progress line */
 function run(cmd, args, onLine, extraBefore = []) {
@@ -226,7 +234,32 @@ function startClip(src, body) {
           }
         } catch (e) { if (e instanceof UserError && /Cancelled/.test(e.message)) throw e; console.error('[track]', String(e.stderr || e.message).slice(-300)); }
       }
-      parts.push(...reframeGraph(vin, hasAss ? 'vr' : 'vo', g, { mode: fmt.mode, fx: num(fmt.fx, 0.5), fy: num(fmt.fy, 0.5), keys }));
+      // B-roll: stock cutaways over the picture; the speaker's audio keeps playing
+      const extraIn = [], bslots = [];
+      if (ex.broll && broll.enabled() && cues.length) {
+        try {
+          const slots = await broll.plan(cues, outLen);
+          const used = new Set(), seen = new Set();
+          for (const sl of slots) {
+            if (job.cancelled) throw new UserError('Cancelled.');
+            const got = await broll.fetchFootage(sl.query, ratio, sl.e - sl.s, { dir: path.join(WORK, 'broll'), used }).catch((e) => { console.error('[broll]', sl.query, e.message); return null; });
+            if (!got) continue;
+            bslots.push({ ...sl, file: got.file, idx: bslots.length + 1 });
+            extraIn.push('-stream_loop', '-1', '-t', (sl.e - sl.s + 0.1).toFixed(2), '-i', got.file);
+            if (!seen.has(got.id)) { seen.add(got.id); (job.credits = job.credits || []).push(got.credit); }
+          }
+          job.note = bslots.length ? '' : 'No stock footage matched this clip.';
+        } catch (e) { if (e instanceof UserError) throw e; console.error('[broll]', e.message); job.note = 'B-roll could not be added.'; }
+      }
+      const baseLabel = bslots.length ? 'vb' : hasAss ? 'vr' : 'vo';
+      parts.push(...reframeGraph(vin, baseLabel, g, { mode: fmt.mode, fx: num(fmt.fx, 0.5), fy: num(fmt.fy, 0.5), keys }));
+      let cur = baseLabel;
+      bslots.forEach((b, k) => {
+        const next = k === bslots.length - 1 ? (hasAss ? 'vr' : 'vo') : `vo${k}`;
+        parts.push(`[${b.idx}:v:0]scale=${g.W}:${g.H}:force_original_aspect_ratio=increase:flags=bilinear,crop=${g.W}:${g.H},fps=${(src.fps || 30).toFixed(3)},setsar=1,setpts=PTS-STARTPTS+${b.s}/TB[b${k}]`);
+        parts.push(`[${cur}][b${k}]overlay=eof_action=pass:enable='between(t,${b.s},${b.e})'[${next}]`);
+        cur = next;
+      });
       if (hasAss) parts.push('[vr]ass=subs.ass[vo]');
       let amap = null;
       if (src.hasAudio) {
@@ -234,7 +267,7 @@ function startClip(src, body) {
         else amap = ident ? '0:a:0' : '[ac]';
       }
       const out = 'clip.mp4';
-      const args = ['-hide_banner', '-y', '-ss', start.toFixed(3), '-t', len.toFixed(3), '-i', src.file, '-filter_complex', parts.join(';'), '-map', '[vo]',
+      const args = ['-hide_banner', '-y', '-ss', start.toFixed(3), '-t', len.toFixed(3), '-i', src.file, ...extraIn, '-filter_complex', parts.join(';'), '-map', '[vo]',
         ...(amap ? ['-map', amap, '-c:a', 'aac', '-b:a', '160k'] : ['-an']),
         '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', out];
       await new Promise((res, rej) => {
@@ -317,8 +350,17 @@ app.put('/api/upload', limit(10, 60000), (req, res) => {
   ws.on('error', () => fail(500, 'Could not store the upload.'));
 });
 
-app.get('/media/:id', (req, res) => { const j = isId(req.params.id) && sources.get(req.params.id); if (!j || j.state !== 'ready') return res.status(404).end(); j.touched = Date.now(); res.sendFile(j.file); });
+app.get('/media/:id', (req, res) => { const j = isId(req.params.id) && sources.get(req.params.id); if (!j || j.state !== 'ready') return res.status(404).end(); j.touched = Date.now(); res.sendFile(j.proxyFile || j.file); });
 
+app.post('/api/playable', limit(20, 60000), (req, res) => {
+  const j = readySource(req.body && req.body.id); if (!j) return res.status(404).json({ error: 'That video has expired. Load it again.' });
+  j.touched = Date.now(); ensurePlayable(j); res.json({ ok: true });
+});
+app.get('/api/playable/:id', (req, res) => {
+  const j = isId(req.params.id) && sources.get(req.params.id); if (!j || j.state !== 'ready') return res.status(404).json({ error: 'That video has expired. Load it again.' });
+  j.touched = Date.now();
+  res.json({ state: j.playable || j.proxyFile ? 'ready' : j.proxyErr ? 'error' : 'working', pct: j.proxyPct || 0, error: j.proxyErr || '' });
+});
 app.post('/api/clip', limit(20, 60000), (req, res) => {
   const src = isId(req.body && req.body.id) && sources.get(req.body.id);
   if (!src || src.state !== 'ready') return res.status(404).json({ error: 'That video has expired. Load it again.' });
@@ -338,7 +380,7 @@ app.get('/out/:id', (req, res) => {
 /* ---------- speech-to-text and clip finding ---------- */
 const readySource = (id) => { const j = isId(id) && sources.get(id); return j && j.state === 'ready' ? j : null; };
 const clampN = (v, lo, hi, d) => Math.min(hi, Math.max(lo, Number.isFinite(+v) ? +v : d));
-app.get('/api/capabilities', async (req, res) => res.json({ ...(await capabilities()), tracking: await tracker.available() }));
+app.get('/api/capabilities', async (req, res) => res.json({ ...(await capabilities()), tracking: await tracker.available(), broll: broll.enabled() }));
 
 /** start (or reuse) a transcription of a ready source; shared by the endpoint and by projects */
 function startTranscribe(src, lang) {
@@ -396,14 +438,14 @@ function cleanSettings(s = {}) {
     perCue: clampN(s.perCue, 1, 8, 4), height: [0, 480, 720, 1080].includes(+s.height) ? +s.height : 0,
     style: { preset: ['classic', 'outline', 'karaoke', 'pop', 'word'].includes(st.preset) ? st.preset : 'karaoke', size: clampN(st.size, 1.5, 14, 5.4), pos: ['bottom', 'mid', 'top'].includes(st.pos) ? st.pos : 'bottom', color: hexOr(st.color, '#ffffff'), hl: hexOr(st.hl, '#ffe500'), caps: st.caps !== false && !!st.caps },
     format: { ratio: RATIOS[fm.ratio] ? fm.ratio : 'original', mode: ['crop', 'blur', 'fit', 'follow'].includes(fm.mode) ? fm.mode : 'crop', fx: clampN(fm.fx, 0, 1, 0.5), fy: clampN(fm.fy, 0, 1, 0.5) },
-    extras: { hook: ex.hook !== false, hookSec: 3, silence: !!ex.silence, silenceLevel: ['gentle', 'normal', 'tight'].includes(ex.silenceLevel) ? ex.silenceLevel : 'normal', enhance: !!ex.enhance },
+    extras: { hook: ex.hook !== false, broll: !!ex.broll, hookSec: 3, silence: !!ex.silence, silenceLevel: ['gentle', 'normal', 'tight'].includes(ex.silenceLevel) ? ex.silenceLevel : 'normal', enhance: !!ex.enhance },
   };
 }
 function clipBody(p, src, c) {
   const set = p.settings;
   const cues = relCues(genCues(src.stt.result.words, c.start, c.end, { perCue: set.perCue, maxChars: set.format.ratio === 'original' ? 42 : 26 }), c.start, c.end);
   return { start: c.start, end: c.end, cues, cuts: [], style: set.style, format: set.format, height: set.height, name: `${p.title || 'clip'} ${c.i + 1}`,
-    extras: { hook: set.extras.hook ? c.title : '', hookSec: set.extras.hookSec, silence: set.extras.silence, silenceLevel: set.extras.silenceLevel, enhance: set.extras.enhance } };
+    extras: { hook: set.extras.hook ? c.title : '', broll: set.extras.broll, hookSec: set.extras.hookSec, silence: set.extras.silence, silenceLevel: set.extras.silenceLevel, enhance: set.extras.enhance } };
 }
 async function renderInto(p, src, c, body) {
   const r = c.render = { state: 'working', pct: 0, clipId: null, size: 0, error: '' };
@@ -411,7 +453,7 @@ async function renderInto(p, src, c, body) {
   r.clipId = job.id; p.live.add(job);
   await until(() => { r.pct = job.pct; p.touched = Date.now(); return job.state !== 'working'; });
   p.live.delete(job);
-  if (job.state === 'ready') Object.assign(r, { state: 'ready', pct: 1, size: job.size });
+  if (job.state === 'ready') Object.assign(r, { state: 'ready', pct: 1, size: job.size, credits: job.credits || [], note: job.note || '' });
   else Object.assign(r, { state: 'error', error: job.error });
 }
 async function renderAll(p, src) {
@@ -432,7 +474,7 @@ function startProject({ url, sourceId, settings }) {
       if (sourceId) { src = readySource(sourceId); if (!src) throw new UserError('That video has expired. Upload it again.'); }
       else {
         const job = startSource(url); p.sourceId = job.id; p.live.add(job);
-        await until(() => { p.pct = job.pct; p.touched = Date.now(); return p.cancelled || job.state === 'ready' || job.state === 'error'; });
+        await until(() => { p.pct = job.pct; p.sub = job.state; p.touched = Date.now(); return p.cancelled || job.state === 'ready' || job.state === 'error'; });
         if (p.cancelled) { job.cancelled = true; try { job.proc && job.proc.kill('SIGTERM'); } catch { /* */ } throw new UserError('Cancelled.'); }
         if (job.state === 'error') throw new UserError(job.error);
         src = job;
@@ -467,7 +509,7 @@ function pubProject(p) {
   if (src) src.touched = Date.now();
   for (const c of p.clips) { const j = c.render.clipId && clips.get(c.render.clipId); if (j) j.touched = Date.now(); }
   return {
-    id: p.id, state: p.state, step: p.step, pct: +(p.pct || 0).toFixed(3), title: p.title, sourceId: p.sourceId, duration: p.duration, engine: p.engine, error: p.error, settings: p.settings,
+    id: p.id, state: p.state, step: p.step, sub: p.sub || '', pct: +(p.pct || 0).toFixed(3), title: p.title, sourceId: p.sourceId, duration: p.duration, engine: p.engine, error: p.error, settings: p.settings,
     language: (src && src.stt && src.stt.result && src.stt.result.language) || '',
     clips: p.clips.map((c) => ({ i: c.i, start: c.start, end: c.end, score: c.score, scores: c.scores, title: c.title, description: c.description, hashtags: c.hashtags, reason: c.reason, render: c.render })),
   };
@@ -551,6 +593,13 @@ const stop = () => { try { fs.rmSync(WORK, { recursive: true, force: true }); } 
 process.on('SIGINT', stop); process.on('SIGTERM', stop);
 
 if (require.main === module) {
-  app.listen(PORT, () => console.log(`Klick is running at http://localhost:${PORT}`));
+  app.listen(PORT, async () => {
+    console.log(`Klick is running at http://localhost:${PORT}`);
+    try {
+      const c = await capabilities();
+      console.log(`Speech-to-text: ${c.stt ? (c.stt === 'openai' ? 'on (Groq or OpenAI API)' : 'on (' + c.stt + ')') : 'NOT set up (add GROQ_API_KEY to .env)'}`);
+      console.log(`Claude ranking: ${c.llm ? 'on' : 'off'} | Face tracking: ${(await tracker.available()) ? 'on' : 'off (run: pip install "opencv-python-headless<5" numpy)'} | B-roll: ${broll.enabled() ? 'on' : 'off (add PEXELS_API_KEY to .env)'}`);
+    } catch { /* */ }
+  });
 }
 module.exports = { app, buildAss };

@@ -88,6 +88,8 @@
         <label class="chk"><input type="checkbox" id="hHook" checked> Show the clip title as a hook in the first seconds</label>
         <label class="chk"><input type="checkbox" id="hSil"> Remove silences</label>
         <label class="chk"><input type="checkbox" id="hEnh"> Even out the volume</label>
+        <label class="chk"><input type="checkbox" id="hBroll"> Add B-roll (stock footage cutaways)</label>
+        <p class="hint indent" id="hBrollHint" hidden>Needs a free Pexels key. Add PEXELS_API_KEY to the server's .env file, then restart Klick.</p>
       </div>
     </section>
   </main>
@@ -124,6 +126,7 @@
       <div class="exrow" style="margin-top:12px">
         <div class="fld inl"><label for="rRatio">Shape</label><select id="rRatio"><option value="9:16">9:16</option><option value="1:1">1:1</option><option value="4:5">4:5</option><option value="original">Original</option></select></div>
         <div class="fld inl"><label for="rFit">Fit</label><select id="rFit"><option value="follow">Follow the speaker (face tracking)</option><option value="blur">Blurred background</option><option value="crop">Fill and crop</option><option value="fit">Black bars</option></select></div>
+        <label class="chk" style="margin:0"><input type="checkbox" id="rBroll"> B-roll</label>
         <button class="btn" id="rApply" type="button">Apply to all</button>
       </div>
     </section>
@@ -288,6 +291,7 @@
         <div class="fld inl indent" id="silRow" hidden><label for="silLvl">Cut pauses longer than</label>
           <select id="silLvl"><option value="gentle">0.7 s</option><option value="normal" selected>0.45 s</option><option value="tight">0.3 s</option></select></div>
         <label class="chk"><input type="checkbox" id="exEnh"> Even out the volume</label>
+        <label class="chk"><input type="checkbox" id="exBroll"> Add B-roll (added when the clip is rendered)</label>
       </section>
     </div>
   </div>

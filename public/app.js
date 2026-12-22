@@ -8,7 +8,7 @@ var PRESETS={classic:{size:4.6,caps:false},outline:{size:5,caps:false},karaoke:{
 var S={dur:0,inT:0,outT:0,cues:[],name:'clip',url:null,file:null,peaks:null,nextId:1,serverId:null,tok:0,fetchId:null,xhr:null,
   style:{preset:'karaoke',size:5.4,pos:'bottom',color:'#ffffff',hl:'#ffe500',caps:true},
   fmt:{ratio:'9:16',mode:'blur',focus:0.5},
-  extras:{hook:'',hookSec:3,silence:false,silenceLevel:'normal',enhance:false,aiHook:true},
+  extras:{hook:'',hookSec:3,silence:false,silenceLevel:'normal',enhance:false,aiHook:true,broll:false},
   tr:null,cutR:[],sugs:[],sugEngine:'',busy:false,cancel:false,results:[]};
 var raf=0, liveId=null, liveW=-1, subKey='';
 
@@ -44,7 +44,7 @@ function taskErr(text){ clearTimeout(toastTimer); var t=$('#toast'); t.hidden=fa
 $('#toastX').addEventListener('click',function(){ $('#toast').hidden=true; if(S.xhr){ try{S.xhr.abort()}catch(e){} } });
 
 /* ---------- preferences ---------- */
-function savePrefs(){ try{ localStorage.setItem('klick.prefs',JSON.stringify({style:S.style,fmt:S.fmt,extras:{silence:S.extras.silence,silenceLevel:S.extras.silenceLevel,enhance:S.extras.enhance,aiHook:S.extras.aiHook}})); }catch(e){} }
+function savePrefs(){ try{ localStorage.setItem('klick.prefs',JSON.stringify({style:S.style,fmt:S.fmt,extras:{silence:S.extras.silence,silenceLevel:S.extras.silenceLevel,enhance:S.extras.enhance,aiHook:S.extras.aiHook,broll:S.extras.broll}})); }catch(e){} }
 function loadPrefs(){ try{ var p=JSON.parse(localStorage.getItem('klick.prefs')||'null'); if(!p) return; Object.assign(S.style,p.style||{}); Object.assign(S.fmt,p.fmt||{}); Object.assign(S.extras,p.extras||{}); }catch(e){} }
 loadPrefs();
 
@@ -63,8 +63,8 @@ $('#loginform').addEventListener('submit',async function(e){
   try{ await postJSON('/api/login',{code:$('#logincode').value}); $('#loginform').hidden=true; $('#logincode').value=''; say('Unlocked. Paste a link or upload a video.'); loadCaps(); }
   catch(err){ say(err.message,true); }
 });
-var caps={stt:null,llm:false,tracking:false};
-function loadCaps(){ return api('/api/capabilities').then(function(c){ caps=c; renderAiHint(); if(window.__klickCaps) window.__klickCaps(c); applyFormat(); }).catch(function(){}); }
+var caps={stt:null,llm:false,tracking:false,broll:false};
+function loadCaps(){ return api('/api/capabilities').then(function(c){ caps=c; renderAiHint(); if(window.__klickCaps) window.__klickCaps(c); applyFormat(); syncControls(); }).catch(function(){}); }
 api('/api/config').then(function(c){ if(c&&c.locked&&!c.authed) showLogin(); else loadCaps(); }).catch(function(){ say('Cannot reach the Klick server. Start it with npm start and open the address it prints.',true); });
 
 /* ---------- source loading ---------- */
@@ -89,6 +89,19 @@ async function openSource(o){
   if(S.busy) return;
   var tok=++S.tok;
   say('Loading video…');
+  if(o.serverId){
+    try{
+      await api('/api/playable',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:o.serverId})});
+      for(;;){
+        var pj=await api('/api/playable/'+o.serverId);
+        if(pj.state==='ready') break;
+        if(pj.state==='error') throw new Error(pj.error);
+        say('Converting the video so your browser can play it… '+Math.round(pj.pct*100)+'%'); task('Converting the video for the editor… '+Math.round(pj.pct*100)+'%',pj.pct);
+        await sleep(900); if(tok!==S.tok) return;
+      }
+      $('#toast').hidden=true;
+    }catch(err){ $('#toast').hidden=true; if(err.status===401) showLogin(); else say(err.message,true); return; }
+  }
   vid.pause();
   if(S.url&&S.file){ try{URL.revokeObjectURL(S.url)}catch(e){} }
   vid.removeAttribute('crossorigin'); vid.src=o.url; vid.load();
@@ -347,7 +360,7 @@ function syncControls(){
   var st=S.style;
   $$('#presetSeg button').forEach(function(b){ b.setAttribute('aria-checked',b.dataset.preset===st.preset); });
   $('#stSize').value=st.size; $('#stPos').value=st.pos; $('#stCol').value=st.color; $('#stHl').value=st.hl; $('#stCaps').checked=!!st.caps;
-  $('#hookText').value=S.extras.hook; $('#aiHook').checked=!!S.extras.aiHook; $('#exSil').checked=!!S.extras.silence; $('#silLvl').value=S.extras.silenceLevel; $('#silRow').hidden=!S.extras.silence; $('#exEnh').checked=!!S.extras.enhance;
+  $('#hookText').value=S.extras.hook; $('#aiHook').checked=!!S.extras.aiHook; $('#exSil').checked=!!S.extras.silence; $('#silLvl').value=S.extras.silenceLevel; $('#silRow').hidden=!S.extras.silence; $('#exEnh').checked=!!S.extras.enhance; $('#exBroll').checked=!!S.extras.broll; $('#exBroll').disabled=!caps.broll;
 }
 $$('#presetSeg button').forEach(function(b){ b.addEventListener('click',function(){
   var p=b.dataset.preset; S.style.preset=p; S.style.size=PRESETS[p].size; S.style.caps=PRESETS[p].caps; syncControls(); applyStyle(); savePrefs();
@@ -362,6 +375,7 @@ $('#aiHook').addEventListener('change',function(e){ S.extras.aiHook=e.target.che
 $('#exSil').addEventListener('change',function(e){ S.extras.silence=e.target.checked; $('#silRow').hidden=!e.target.checked; savePrefs(); });
 $('#silLvl').addEventListener('change',function(e){ S.extras.silenceLevel=e.target.value; savePrefs(); });
 $('#exEnh').addEventListener('change',function(e){ S.extras.enhance=e.target.checked; savePrefs(); });
+$('#exBroll').addEventListener('change',function(e){ S.extras.broll=e.target.checked; savePrefs(); });
 
 function sortCues(){ S.cues.sort(function(a,b){return a.start-b.start||a.id-b.id}); }
 function addCue(start,end,text,words){ var c={id:S.nextId++,start:start,end:end,text:text||''}; if(words) c.words=words; S.cues.push(c); return c; }
@@ -734,7 +748,7 @@ function cuesFor(a,b,list){
 function buildReq(a,b,list,hook,name){
   return {id:S.serverId,start:a,end:b,cues:cuesFor(a,b,list),cuts:cutsFor(a,b),style:S.style,
     format:{ratio:S.fmt.ratio,mode:S.fmt.mode,fx:S.fmt.focus,fy:S.fmt.focus},
-    extras:{hook:hook,hookSec:S.extras.hookSec,silence:S.extras.silence,silenceLevel:S.extras.silenceLevel,enhance:S.extras.enhance},
+    extras:{hook:hook,hookSec:S.extras.hookSec,silence:S.extras.silence,silenceLevel:S.extras.silenceLevel,enhance:S.extras.enhance,broll:!!(S.extras.broll&&caps.broll)},
     height:+$('#exRes').value,name:name,title:hook||name};
 }
 async function renderClip(req,label){
