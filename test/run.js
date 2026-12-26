@@ -438,3 +438,57 @@ test('an mkv upload is accepted at once, clips work, and the editor copy is made
   assert.equal(p.state, 'ready', JSON.stringify(p));
   const m = await fetch(`${base}/media/${up.id}`); assert.equal(m.status, 200); assert.match(m.headers.get('content-type') || '', /mp4/);
 });
+
+test('b-roll can use Pixabay when there is no Pexels key', { timeout: 120000 }, async (t) => {
+  const stock = path.join(TMP, 'stock-pix.mp4');
+  execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=green:s=640x360:r=25', '-t', '2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', stock]);
+  const fake = await startServer((req, rsp) => {
+    const port = fake.address().port;
+    if (req.url.startsWith('/api/videos/')) {
+      assert.match(req.url, /key=pixkey/); assert.match(req.url, /q=garden/);
+      rsp.setHeader('content-type', 'application/json');
+      return rsp.end(JSON.stringify({ hits: [{ id: 5, duration: 9, user: 'Sam', pageURL: 'https://pixabay.com/videos/x-5/', videos: { large: { url: `http://127.0.0.1:${port}/f.mp4`, width: 1920, height: 1080 }, tiny: { url: `http://127.0.0.1:${port}/f.mp4`, width: 640, height: 360 } } }] }));
+    }
+    if (req.url === '/f.mp4') { rsp.setHeader('content-type', 'video/mp4'); return fs.createReadStream(stock).pipe(rsp); }
+    rsp.statusCode = 404; rsp.end();
+  });
+  t.after(() => fake.close());
+  const keep = { p: process.env.PEXELS_API_KEY };
+  delete process.env.PEXELS_API_KEY; process.env.PIXABAY_API_KEY = 'pixkey'; process.env.PIXABAY_BASE_URL = `http://127.0.0.1:${fake.address().port}`;
+  t.after(() => { delete process.env.PIXABAY_API_KEY; delete process.env.PIXABAY_BASE_URL; if (keep.p) process.env.PEXELS_API_KEY = keep.p; });
+  assert.ok(broll.enabled());
+  const used = new Set();
+  const got = await broll.fetchFootage('garden', '9:16', 3, { dir: path.join(TMP, 'pixdl'), used });
+  assert.ok(fs.existsSync(got.file)); assert.equal(got.credit.src, 'Pixabay'); assert.equal(got.credit.user, 'Sam'); assert.ok(used.has('px5'));
+});
+
+test('a dropped connection to the speech service is retried, and a permanent one is explained', async () => {
+  const f = path.join(TMP, 'a.mp4'); let hits = 0;
+  const flaky = await startServer((req, rsp) => {
+    req.resume(); req.on('end', () => {
+      hits++;
+      if (hits <= 2) return req.socket.destroy();            // connection reset twice
+      rsp.setHeader('content-type', 'application/json');
+      rsp.end(JSON.stringify({ language: 'en', words: [{ word: 'Hi', start: 0, end: 0.4 }], segments: [{ start: 0, end: 0.4, text: 'Hi' }] }));
+    });
+  });
+  const prev = { ...process.env };
+  Object.assign(process.env, { STT_ENGINE: 'openai', STT_API_KEY: 'k', STT_BASE_URL: `http://127.0.0.1:${flaky.address().port}/v1`, KLICK_STT_RETRY_MS: '20' });
+  try {
+    const r = await stt.transcribe(f, { dir: TMP, duration: 3, language: 'en' });
+    assert.deepEqual(r.words.map((w) => w.w), ['Hi']); assert.equal(hits, 3);
+    process.env.STT_BASE_URL = 'http://127.0.0.1:1/v1';
+    await assert.rejects(() => stt.transcribe(f, { dir: TMP, duration: 3, language: 'en' }), /Could not reach the speech-to-text service.*internet connection/);
+  } finally { for (const k of Object.keys(process.env)) if (!(k in prev)) delete process.env[k]; Object.assign(process.env, prev); flaky.close(); }
+});
+
+test('caption colours: text, highlight, outline or box, and hook', () => {
+  const cues = [{ s: 0, e: 2, t: 'Hello there', words: [{ w: 'Hello', s: 0, e: 1 }, { w: 'there', s: 1, e: 2 }] }];
+  const ass = buildAss(cues, 720, 1280, { preset: 'karaoke', color: '#00ff00', hl: '#ff0000', outline: '#0000ff', hookColor: '#ffff00' }, { hook: 'Big hook', hookColor: '#ffff00' });
+  const klick = ass.split('\n').find((l) => l.startsWith('Style: Klick')).split(',');
+  assert.equal(klick[3], '&H0000FF00'); assert.equal(klick[5], '&H00FF0000');           // text green, outline blue (BGR order)
+  assert.match(ass, /\\1c&H0000FF&/);                                                  // highlight red
+  assert.equal(ass.split('\n').find((l) => l.startsWith('Style: Hook')).split(',')[5], '&H0000FFFF'); // hook box yellow
+  const box = buildAss(cues, 720, 1280, { preset: 'classic', outline: '#ff0000' }, {}).split('\n').find((l) => l.startsWith('Style: Klick')).split(',');
+  assert.equal(box[5], '&H4D0000FF');                                                   // classic: translucent red box
+});

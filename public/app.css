@@ -82,9 +82,9 @@ h2{font:700 16px/1.2 var(--f-display);margin:0;letter-spacing:-.005em;text-wrap:
 .sub.caps{text-transform:uppercase}
 .sub span{box-decoration-break:clone;-webkit-box-decoration-break:clone}
 .sub.p-classic{font-weight:700}
-.sub.p-classic span{background:rgba(0,0,0,.7);padding:0 .4em}
-.sub.p-outline span,.sub.p-karaoke span,.sub.p-pop span{-webkit-text-stroke:.2em #000;paint-order:stroke fill}
-.sub.p-pop span{-webkit-text-stroke:.26em #000}
+.sub.p-classic span{background:color-mix(in srgb,var(--oc,#000) 70%,transparent);padding:0 .4em}
+.sub.p-outline span,.sub.p-karaoke span,.sub.p-pop span{-webkit-text-stroke:.2em var(--oc,#000);paint-order:stroke fill}
+.sub.p-pop span{-webkit-text-stroke:.26em var(--oc,#000)}
 .sub .w{display:inline-block;white-space:pre}
 .sub .w.on{color:var(--hl,#ffe500)}
 .sub.p-pop .w.on{transform:scale(1.18)}
@@ -216,7 +216,7 @@ a.brand{color:inherit;text-decoration:none}
 .fld input[type=text]::placeholder{color:var(--muted);opacity:.8}
 .checks{display:flex;flex-direction:column;margin-top:6px}
 .sub.p-word{font-weight:900}
-.sub.p-word span{-webkit-text-stroke:.26em #000;paint-order:stroke fill}
+.sub.p-word span{-webkit-text-stroke:.26em var(--oc,#000);paint-order:stroke fill}
 
 .pact{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .ptitle{min-width:0;flex:1 1 240px}

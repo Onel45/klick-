@@ -9,7 +9,7 @@ ffmpeg's crop (x = (in_w - out_w) * fx).
 Method: Haar face detection about five times a second, faces linked over time, and the speaker is the
 face whose mouth area changes the most. The virtual camera pans with a dead zone so it does not jitter.
 """
-import json, sys
+import json, os, subprocess, sys
 import cv2
 import numpy as np
 
@@ -59,6 +59,7 @@ class Track:
         self.seen = t
         self.patch = None
         self.motion = 0.0
+        self.raw = 0.0
 
     def update(self, b, t, gray):
         self.box = 0.6 * self.box + 0.4 * np.array(b, dtype=float)
@@ -76,7 +77,44 @@ class Track:
         if self.patch is not None:
             m = float(np.abs(p - self.patch).mean())
             self.motion = 0.65 * self.motion + 0.35 * m
+            self.raw = m
         self.patch = p
+
+
+def speech_activity(path, start, length, dt):
+    """True/False per sample: is somebody talking at that moment? None when the audio cannot be read."""
+    ff = os.environ.get('FFMPEG_PATH') or 'ffmpeg'
+    try:
+        raw = subprocess.run([ff, '-v', 'error', '-ss', str(start), '-t', str(length), '-i', path, '-vn', '-ac', '1', '-ar', '8000', '-f', 's16le', '-'],
+                             capture_output=True, timeout=180).stdout
+    except Exception:
+        return None
+    a = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+    win = int(8000 * dt)
+    k = a.size // win if win else 0
+    if k < 3:
+        return None
+    rms = np.sqrt((a[:k * win].reshape(k, win) ** 2).mean(axis=1))
+    thr = max(0.006, 0.2 * float(np.percentile(rms, 90)))
+    return [bool(v) for v in (rms > thr)]
+
+
+def smooth_damp(cur, target, vel, smooth, dt, max_speed):
+    """critically damped spring: starts gently, glides, and settles without overshoot, like a camera operator"""
+    smooth = max(1e-3, smooth)
+    omega = 2.0 / smooth
+    x = omega * dt
+    e = 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x)
+    change = cur - target
+    lim = max_speed * smooth
+    change = max(-lim, min(lim, change))
+    tgt = cur - change
+    temp = (vel + omega * change) * dt
+    vel = (vel - omega * temp) * e
+    out = tgt + (change + temp) * e
+    if (target - cur > 0) == (out > target):
+        out, vel = target, 0.0
+    return out, vel
 
 
 def rdp(pts, eps):
@@ -154,50 +192,78 @@ def main():
         tracks = [tr for tr in tracks if t - tr.seen <= 3.0]
         if live:
             with_face += 1
-        recs.append((t, [(tr.id, tr.box.copy(), tr.motion) for tr in live]))
+        recs.append((t, [(tr.id, tr.box.copy(), tr.raw) for tr in live]))
     cap.release()
 
     # pass 2: choose the speaker, looking a little ahead so the camera is already there when they start talking
     n = len(recs)
-    back, ahead = int(round(0.4 / dt)), int(round(0.6 / dt))
+    back, ahead = int(round(0.2 / dt)), int(round(0.9 / dt))
+    speech = speech_activity(path, start, length, dt)
+    talking = lambda j: True if speech is None or j >= len(speech) else speech[j]
 
     def score(i, tid):
-        vals = [m for j in range(max(0, i - back), min(n, i + ahead + 1)) for (k, _, m) in recs[j][1] if k == tid]
-        return sum(vals) / len(vals) if vals else 0.0
+        tot, cnt = 0.0, 0
+        for j in range(max(0, i - back), min(n, i + ahead + 1)):
+            for (k, _, m) in recs[j][1]:
+                if k == tid:
+                    tot += m * (1.0 if talking(j) else 0.15)
+                    cnt += 1
+        return tot / cnt if cnt else 0.0
 
+    pos, vel, moving = None, [0.0, 0.0], [False, False]
+    SUB = 4  # camera steps per sample
+    sdt = dt / SUB
+    prev_target = None
     for i, (t, live) in enumerate(recs):
         if live:
             cur = next((r for r in live if r[0] == active), None)
-            if len(live) == 1:
-                cand = live[0]
-            else:
-                cand = max(live, key=lambda r: (score(i, r[0]), r[1][2]))
+            cand = live[0] if len(live) == 1 else max(live, key=lambda r: (score(i, r[0]), r[1][2]))
             if cur is None:
                 if active is not None:
                     last_switch = t
                 active, active_since, cur = cand[0], t, cand
-            elif cand[0] != cur[0] and score(i, cand[0]) > 1.5 * score(i, cur[0]) + 0.03 and t - active_since >= 1.2:
+            elif cand[0] != cur[0] and talking(i) and score(i, cand[0]) > 1.5 * score(i, cur[0]) + 0.03 and t - active_since >= 1.2:
                 active, active_since, last_switch, cur = cand[0], t, t, cand
             speakers.add(cur[0])
             x, y, w, h = cur[1] / scale / np.array([sw, sh, sw, sh])
             target = (x + w / 2, y + h / 2)
         if target is None:
             continue
-        if cam is None:
-            cam = list(target)
-        fast = (t - last_switch) < 0.8
-        vmax = 2.5 if fast else 0.3
-        for k in range(2):
-            err = target[k] - cam[k]
-            dz = 0.035 if k == 0 else 0.06
-            if abs(err) > dz:
-                step = min(abs(err) - dz * 0.5, vmax * dt)
-                cam[k] += step if err > 0 else -step
-        fx = (cam[0] - cw / 2) / (1 - cw) if cw < 0.999 else 0.5
-        fy = (cam[1] - 0.38 * ch) / (1 - ch) if ch < 0.999 else 0.5
-        keys.append([round(t, 2), round(min(1, max(0, fx)), 4), round(min(1, max(0, fy)), 4)])
+        if pos is None:
+            pos = list(target)
+            prev_target = list(target)
+        recent_switch = (t - last_switch) < 1.2
+        for sub in range(SUB):
+            f = (sub + 1) / SUB
+            for k in range(2):
+                goal = prev_target[k] + (target[k] - prev_target[k]) * f
+                err = goal - pos[k]
+                dz = 0.045 if k == 0 else 0.08
+                # hold still while the subject stays near the middle of the frame; start moving past the dead zone
+                if not moving[k] and abs(err) > dz:
+                    moving[k] = True
+                if moving[k] and abs(err) < dz * 0.25 and abs(vel[k]) < 0.02:
+                    moving[k] = False
+                if not moving[k]:
+                    goal = pos[k]
+                smooth = (0.30 if recent_switch else 0.75) if k == 0 else 1.2
+                spd = (3.5 if recent_switch else 1.2) if k == 0 else 0.6
+                pos[k], vel[k] = smooth_damp(pos[k], goal, vel[k], smooth, sdt, spd)
+            tt = t - dt + (sub + 1) * sdt
+            if sub % 2 == 1 or sub == SUB - 1:
+                fx = (pos[0] - cw / 2) / (1 - cw) if cw < 0.999 else 0.5
+                fy = (pos[1] - 0.38 * ch) / (1 - ch) if ch < 0.999 else 0.5
+                keys.append([round(max(0.0, tt), 2), round(min(1, max(0, fx)), 4), round(min(1, max(0, fy)), 4)])
+        prev_target = list(target)
+    # drop duplicate times
+    dedup = []
+    for kx in keys:
+        if dedup and kx[0] <= dedup[-1][0] + 1e-3:
+            continue
+        dedup.append(kx)
+    keys = dedup
     if keys:
-        keys = rdp(keys, 0.006)
+        keys = rdp(keys, 0.004)
     print(json.dumps({'faces': max_faces, 'speakers': len(speakers), 'coverage': round(with_face / samples, 3) if samples else 0, 'keys': keys}))
 
 

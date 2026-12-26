@@ -6,7 +6,7 @@ var vid=$('#vid'), tl=$('#tl');
 
 var PRESETS={classic:{size:4.6,caps:false},outline:{size:5,caps:false},karaoke:{size:5.4,caps:true},pop:{size:6.6,caps:true},word:{size:7.4,caps:true}};
 var S={dur:0,inT:0,outT:0,cues:[],name:'clip',url:null,file:null,peaks:null,nextId:1,serverId:null,tok:0,fetchId:null,xhr:null,
-  style:{preset:'karaoke',size:5.4,pos:'bottom',color:'#ffffff',hl:'#ffe500',caps:true},
+  style:{preset:'karaoke',size:5.4,pos:'bottom',color:'#ffffff',hl:'#ffe500',outline:'#000000',hookColor:'#e2402b',caps:true},
   fmt:{ratio:'9:16',mode:'blur',focus:0.5},
   extras:{hook:'',hookSec:3,silence:false,silenceLevel:'normal',enhance:false,aiHook:true,broll:false},
   tr:null,cutR:[],sugs:[],sugEngine:'',busy:false,cancel:false,results:[]};
@@ -351,7 +351,7 @@ function updateSub(t){
 }
 function applyStyle(){
   var st=S.style, p=$('#player'), s=$('#sub');
-  p.style.setProperty('--sz',st.size); p.style.setProperty('--sc',st.color); p.style.setProperty('--hl',st.hl);
+  p.style.setProperty('--sz',st.size); p.style.setProperty('--sc',st.color); p.style.setProperty('--hl',st.hl); p.style.setProperty('--oc',st.outline||'#000000'); p.style.setProperty('--hookbg',st.hookColor||'#e2402b');
   s.className='sub pos-'+st.pos+' p-'+st.preset+(st.caps?' caps':'');
   $('#hlFld').hidden=!(st.preset==='karaoke'||st.preset==='pop'||st.preset==='word');
   subKey=''; updateSub(vid.currentTime||0);
@@ -359,7 +359,7 @@ function applyStyle(){
 function syncControls(){
   var st=S.style;
   $$('#presetSeg button').forEach(function(b){ b.setAttribute('aria-checked',b.dataset.preset===st.preset); });
-  $('#stSize').value=st.size; $('#stPos').value=st.pos; $('#stCol').value=st.color; $('#stHl').value=st.hl; $('#stCaps').checked=!!st.caps;
+  $('#stOut').value=st.outline||'#000000'; $('#stHook').value=st.hookColor||'#e2402b'; $('#stSize').value=st.size; $('#stPos').value=st.pos; $('#stCol').value=st.color; $('#stHl').value=st.hl; $('#stCaps').checked=!!st.caps;
   $('#hookText').value=S.extras.hook; $('#aiHook').checked=!!S.extras.aiHook; $('#exSil').checked=!!S.extras.silence; $('#silLvl').value=S.extras.silenceLevel; $('#silRow').hidden=!S.extras.silence; $('#exEnh').checked=!!S.extras.enhance; $('#exBroll').checked=!!S.extras.broll; $('#exBroll').disabled=!caps.broll;
 }
 $$('#presetSeg button').forEach(function(b){ b.addEventListener('click',function(){
@@ -369,6 +369,8 @@ $('#stSize').addEventListener('input',function(e){ S.style.size=+e.target.value;
 $('#stPos').addEventListener('change',function(e){ S.style.pos=e.target.value; applyStyle(); savePrefs(); });
 $('#stCol').addEventListener('input',function(e){ S.style.color=e.target.value; applyStyle(); savePrefs(); });
 $('#stHl').addEventListener('input',function(e){ S.style.hl=e.target.value; applyStyle(); savePrefs(); });
+$('#stOut').addEventListener('input',function(e){ S.style.outline=e.target.value; applyStyle(); savePrefs(); });
+$('#stHook').addEventListener('input',function(e){ S.style.hookColor=e.target.value; applyStyle(); savePrefs(); });
 $('#stCaps').addEventListener('change',function(e){ S.style.caps=e.target.checked; applyStyle(); savePrefs(); });
 $('#hookText').addEventListener('input',function(e){ S.extras.hook=e.target.value; updateSub(vid.currentTime||0); });
 $('#aiHook').addEventListener('change',function(e){ S.extras.aiHook=e.target.checked; savePrefs(); });
@@ -377,6 +379,13 @@ $('#silLvl').addEventListener('change',function(e){ S.extras.silenceLevel=e.targ
 $('#exEnh').addEventListener('change',function(e){ S.extras.enhance=e.target.checked; savePrefs(); });
 $('#exBroll').addEventListener('change',function(e){ S.extras.broll=e.target.checked; savePrefs(); });
 
+/** after a text edit keep the spoken timing: same number of words keeps each word's time, otherwise words are spread evenly */
+function retime(c){
+  var toks=c.text.split(/\s+/).filter(Boolean); if(!toks.length) return null;
+  if(c.words&&c.words.length===toks.length) return c.words.map(function(w,i){ return {w:toks[i],s:w.s,e:w.e}; });
+  var per=(c.end-c.start)/toks.length;
+  return toks.map(function(w,i){ return {w:w,s:c.start+i*per,e:c.start+(i+1)*per}; });
+}
 function sortCues(){ S.cues.sort(function(a,b){return a.start-b.start||a.id-b.id}); }
 function addCue(start,end,text,words){ var c={id:S.nextId++,start:start,end:end,text:text||''}; if(words) c.words=words; S.cues.push(c); return c; }
 function newCueHere(){
@@ -413,7 +422,7 @@ function cueById(li){ var id=+li.dataset.id; return S.cues.find(function(c){retu
 $('#cueList').addEventListener('input',function(e){
   if(e.target.tagName!=='TEXTAREA') return;
   var c=cueById(e.target.closest('.cue')); if(!c) return;
-  c.text=e.target.value; c.words=null; subKey=''; renderTrack(); updateSub(vid.currentTime);
+  c.text=e.target.value; c.words=retime(c); subKey=''; renderTrack(); updateSub(vid.currentTime);
 });
 $('#cueList').addEventListener('change',function(e){
   var inp=e.target; if(!inp.classList.contains('tin')) return;

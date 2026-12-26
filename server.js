@@ -100,7 +100,7 @@ function baseYtArgs() {
   if (process.env.YTDLP_PROXY) a.push('--proxy', process.env.YTDLP_PROXY);
   return a;
 }
-function startSource(url) {
+function startSource(url, { height } = {}) {
   const id = rid(), dir = path.join(WORK, id);
   fs.mkdirSync(dir, { recursive: true });
   const job = { id, dir, state: 'resolving', pct: 0, title: '', created: Date.now(), touched: Date.now(), proc: null, file: null, error: '', kind: 'link' };
@@ -113,12 +113,14 @@ function startSource(url) {
       if (e.duration && e.duration > MAX_SOURCE_MIN * 60) throw new UserError(`That video is ${Math.round(e.duration / 60)} minutes long. The limit on this server is ${MAX_SOURCE_MIN} minutes.`);
       job.title = String(e.title || 'video').slice(0, 160);
       job.state = 'downloading';
-      const args = [...baseYtArgs(), '-S', 'res:1080,vcodec:h264,acodec:aac,ext:mp4:m4a', '-f', 'bv*+ba/b', '--merge-output-format', 'mp4',
+      const maxH = [480, 720, 1080].includes(+height) ? +height : +process.env.KLICK_MAX_HEIGHT || 720;
+      const args = [...baseYtArgs(), '-S', `res:${maxH},vcodec:h264,acodec:aac,ext:mp4:m4a`, '-f', 'bv*+ba/b', '--merge-output-format', 'mp4', '--concurrent-fragments', '8', '--http-chunk-size', '10M', ...(process.env.YTDLP_EXTRA ? process.env.YTDLP_EXTRA.split(' ').filter(Boolean) : []),
         '--max-filesize', MAX_SOURCE_MB + 'M', '-o', path.join(dir, 'source.%(ext)s'), url];
       await new Promise((res, rej) => {
         const p = spawn(YTDLP, args); job.proc = p; let err = '';
         const onLine = (b) => String(b).split(/\r?\n/).forEach((line) => {
           const m = line.match(/\[download\]\s+([\d.]+)%/); if (m) job.pct = Math.min(0.99, parseFloat(m[1]) / 100);
+          const sp = line.match(/at\s+([\d.]+\s?\w+\/s)\s+ETA\s+([\d:]+)/); if (sp) { job.speed = sp[1]; job.eta = sp[2]; }
         });
         p.stdout.on('data', onLine); p.stderr.on('data', (b) => { err += b; if (err.length > 20000) err = err.slice(-20000); });
         p.on('error', (e2) => rej(Object.assign(e2, { stderr: String(e2.code === 'ENOENT' ? 'ENOENT' : e2.message) })));
@@ -214,7 +216,7 @@ function startClip(src, body) {
       cues = cues.map((c) => ({ ...c, s: Math.max(0, c.s), e: Math.min(outLen, c.e) })).filter((c) => c.e > c.s);
       const hook = String(ex.hook || '').slice(0, 140).trim();
       const hasAss = cues.length > 0 || !!hook;
-      if (hasAss) fs.writeFileSync(path.join(dir, 'subs.ass'), buildAss(cues, g.W, g.H, body.style || {}, { hook, hookSec: ex.hookSec }));
+      if (hasAss) fs.writeFileSync(path.join(dir, 'subs.ass'), buildAss(cues, g.W, g.H, body.style || {}, { hook, hookSec: ex.hookSec, hookColor: (body.style || {}).hookColor }));
 
       const parts = []; let vin = '0:v:0', ain = '0:a:0';
       if (!ident) {
@@ -436,7 +438,7 @@ function cleanSettings(s = {}) {
     language: /^[a-z]{2,3}$/.test(s.language || '') ? s.language : 'auto',
     topic: String(s.topic || '').slice(0, 200).trim(), from: Math.max(0, num(s.from)), to: Math.max(0, num(s.to)),
     perCue: clampN(s.perCue, 1, 8, 4), height: [0, 480, 720, 1080].includes(+s.height) ? +s.height : 0,
-    style: { preset: ['classic', 'outline', 'karaoke', 'pop', 'word'].includes(st.preset) ? st.preset : 'karaoke', size: clampN(st.size, 1.5, 14, 5.4), pos: ['bottom', 'mid', 'top'].includes(st.pos) ? st.pos : 'bottom', color: hexOr(st.color, '#ffffff'), hl: hexOr(st.hl, '#ffe500'), caps: st.caps !== false && !!st.caps },
+    style: { preset: ['classic', 'outline', 'karaoke', 'pop', 'word'].includes(st.preset) ? st.preset : 'karaoke', size: clampN(st.size, 1.5, 14, 5.4), pos: ['bottom', 'mid', 'top'].includes(st.pos) ? st.pos : 'bottom', color: hexOr(st.color, '#ffffff'), hl: hexOr(st.hl, '#ffe500'), outline: hexOr(st.outline, '#000000'), hookColor: hexOr(st.hookColor, '#e2402b'), caps: st.caps !== false && !!st.caps },
     format: { ratio: RATIOS[fm.ratio] ? fm.ratio : 'original', mode: ['crop', 'blur', 'fit', 'follow'].includes(fm.mode) ? fm.mode : 'crop', fx: clampN(fm.fx, 0, 1, 0.5), fy: clampN(fm.fy, 0, 1, 0.5) },
     extras: { hook: ex.hook !== false, broll: !!ex.broll, hookSec: 3, silence: !!ex.silence, silenceLevel: ['gentle', 'normal', 'tight'].includes(ex.silenceLevel) ? ex.silenceLevel : 'normal', enhance: !!ex.enhance },
   };
@@ -473,8 +475,8 @@ function startProject({ url, sourceId, settings }) {
       let src;
       if (sourceId) { src = readySource(sourceId); if (!src) throw new UserError('That video has expired. Upload it again.'); }
       else {
-        const job = startSource(url); p.sourceId = job.id; p.live.add(job);
-        await until(() => { p.pct = job.pct; p.sub = job.state; p.touched = Date.now(); return p.cancelled || job.state === 'ready' || job.state === 'error'; });
+        const job = startSource(url, { height: p.settings.height }); p.sourceId = job.id; p.live.add(job);
+        await until(() => { p.pct = job.pct; p.sub = job.state; p.speed = job.speed || ''; p.eta = job.eta || ''; p.touched = Date.now(); return p.cancelled || job.state === 'ready' || job.state === 'error'; });
         if (p.cancelled) { job.cancelled = true; try { job.proc && job.proc.kill('SIGTERM'); } catch { /* */ } throw new UserError('Cancelled.'); }
         if (job.state === 'error') throw new UserError(job.error);
         src = job;
@@ -509,7 +511,7 @@ function pubProject(p) {
   if (src) src.touched = Date.now();
   for (const c of p.clips) { const j = c.render.clipId && clips.get(c.render.clipId); if (j) j.touched = Date.now(); }
   return {
-    id: p.id, state: p.state, step: p.step, sub: p.sub || '', pct: +(p.pct || 0).toFixed(3), title: p.title, sourceId: p.sourceId, duration: p.duration, engine: p.engine, error: p.error, settings: p.settings,
+    id: p.id, state: p.state, step: p.step, sub: p.sub || '', speed: p.speed || '', eta: p.eta || '', pct: +(p.pct || 0).toFixed(3), title: p.title, sourceId: p.sourceId, duration: p.duration, engine: p.engine, error: p.error, settings: p.settings,
     language: (src && src.stt && src.stt.result && src.stt.result.language) || '',
     clips: p.clips.map((c) => ({ i: c.i, start: c.start, end: c.end, score: c.score, scores: c.scores, title: c.title, description: c.description, hashtags: c.hashtags, reason: c.reason, render: c.render })),
   };
@@ -598,7 +600,7 @@ if (require.main === module) {
     try {
       const c = await capabilities();
       console.log(`Speech-to-text: ${c.stt ? (c.stt === 'openai' ? 'on (Groq or OpenAI API)' : 'on (' + c.stt + ')') : 'NOT set up (add GROQ_API_KEY to .env)'}`);
-      console.log(`Claude ranking: ${c.llm ? 'on' : 'off'} | Face tracking: ${(await tracker.available()) ? 'on' : 'off (run: pip install "opencv-python-headless<5" numpy)'} | B-roll: ${broll.enabled() ? 'on' : 'off (add PEXELS_API_KEY to .env)'}`);
+      console.log(`Claude ranking: ${c.llm ? 'on' : 'off'} | Face tracking: ${(await tracker.available()) ? 'on' : 'off (run: pip install "opencv-python-headless<5" numpy)'} | B-roll: ${broll.enabled() ? 'on' : 'off (add PIXABAY_API_KEY or PEXELS_API_KEY to .env)'}`);
     } catch { /* */ }
   });
 }

@@ -77,6 +77,14 @@
         </div>
         <p class="hint" id="hPresetHint"></p>
       </div>
+      <div class="sect"><div class="lab">Caption colours</div>
+        <div class="style-grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
+          <div class="fld"><label for="hCol">Text</label><input type="color" id="hCol" value="#ffffff"></div>
+          <div class="fld"><label for="hHl">Highlight (spoken word)</label><input type="color" id="hHl" value="#ffe500"></div>
+          <div class="fld"><label for="hOut">Outline or box</label><input type="color" id="hOut" value="#000000"></div>
+          <div class="fld"><label for="hHookC">Hook title</label><input type="color" id="hHookC" value="#e2402b"></div>
+        </div>
+      </div>
       <div class="sect"><div class="lab">Guide the AI <span class="opt">optional</span></div>
         <div class="style-grid" style="grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr)">
           <div class="fld"><label for="hTopic">Find clips about</label><input type="text" id="hTopic" maxlength="200" placeholder="for example: pricing mistakes, the story about the first customer" autocomplete="off"></div>
@@ -89,7 +97,7 @@
         <label class="chk"><input type="checkbox" id="hSil"> Remove silences</label>
         <label class="chk"><input type="checkbox" id="hEnh"> Even out the volume</label>
         <label class="chk"><input type="checkbox" id="hBroll"> Add B-roll (stock footage cutaways)</label>
-        <p class="hint indent" id="hBrollHint" hidden>Needs a free Pexels key. Add PEXELS_API_KEY to the server's .env file, then restart Klick.</p>
+        <p class="hint indent" id="hBrollHint" hidden>Needs a free Pixabay or Pexels key. Add PIXABAY_API_KEY (or PEXELS_API_KEY) to the server's .env file, then restart Klick.</p>
       </div>
     </section>
   </main>
@@ -122,6 +130,12 @@
         <button type="button" role="radio" data-preset="word" aria-checked="false">One word</button>
         <button type="button" role="radio" data-preset="outline" aria-checked="false">Outline</button>
         <button type="button" role="radio" data-preset="classic" aria-checked="false">Classic</button>
+      </div>
+      <div class="exrow" style="margin-top:12px">
+        <div class="fld inl"><label for="rCol">Text</label><input type="color" id="rCol" value="#ffffff"></div>
+        <div class="fld inl"><label for="rHl">Highlight</label><input type="color" id="rHl" value="#ffe500"></div>
+        <div class="fld inl"><label for="rOut">Outline or box</label><input type="color" id="rOut" value="#000000"></div>
+        <div class="fld inl"><label for="rHookC">Hook</label><input type="color" id="rHookC" value="#e2402b"></div>
       </div>
       <div class="exrow" style="margin-top:12px">
         <div class="fld inl"><label for="rRatio">Shape</label><select id="rRatio"><option value="9:16">9:16</option><option value="1:1">1:1</option><option value="4:5">4:5</option><option value="original">Original</option></select></div>
@@ -277,6 +291,8 @@
           <div class="fld"><label for="stPos">Position</label><select id="stPos"><option value="bottom">Bottom</option><option value="mid">Middle</option><option value="top">Top</option></select></div>
           <div class="fld"><label for="stCol">Text colour</label><input type="color" id="stCol" value="#ffffff"></div>
           <div class="fld" id="hlFld"><label for="stHl">Highlight colour</label><input type="color" id="stHl" value="#ffe500"></div>
+          <div class="fld"><label for="stOut">Outline or box colour</label><input type="color" id="stOut" value="#000000"></div>
+          <div class="fld"><label for="stHook">Hook title colour</label><input type="color" id="stHook" value="#e2402b"></div>
         </div>
         <label class="chk"><input type="checkbox" id="stCaps"> All caps</label>
       </section>
